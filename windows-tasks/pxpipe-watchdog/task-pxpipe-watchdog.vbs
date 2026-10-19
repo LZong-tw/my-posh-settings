@@ -8,11 +8,12 @@ Const URL = "http://127.0.0.1:47821/proxy-stats"
 Const PROXY_MATCH = "pxpipe-proxy\bin\cli.js"""   ' background proxy, not `cli.js warp -- ...`
 Const SLOW_PROBE_SECS = 2
 
-Dim fso, stateFile, restartFile, logFile, fails, tStart, probeErr, probeStatus, probeSecs
+Dim fso, stateFile, restartFile, skipUpdateFile, logFile, fails, tStart, probeErr, probeStatus, probeSecs
 tStart = Timer
 Set fso = CreateObject("Scripting.FileSystemObject")
 stateFile = CreateObject("WScript.Shell").ExpandEnvironmentStrings("%LOCALAPPDATA%\pxpipe-watchdog.state")
 restartFile = CreateObject("WScript.Shell").ExpandEnvironmentStrings("%LOCALAPPDATA%\pxpipe-watchdog.restart")
+skipUpdateFile = CreateObject("WScript.Shell").ExpandEnvironmentStrings("%LOCALAPPDATA%\pxpipe-skip-update")
 logFile = CreateObject("WScript.Shell").ExpandEnvironmentStrings("%LOCALAPPDATA%\pxpipe-watchdog.log")
 
 Sub WriteLog(msg)
@@ -106,13 +107,18 @@ If running And Not proxyAlive And fails < 5 Then WScript.Quit 0
 
 ' Evidence for tuning the thresholds: is the proxy dead, or just slow? A 30 s
 ' re-probe plus the process and machine state at the moment of the kill. A proxy
-' that answers the re-probe is slow, not wedged: killing it only adds a restart gap
-' (and the launcher's npm update) on top of the pressure that slowed it, so leave
-' it alone. The failure count stays, so the next run re-probes again.
-Dim verdict, mem, isSlow
-isSlow = Probe(30000)
+' that answers the re-probe quickly was only briefly stalled, so leave it alone;
+' the failure count stays, so the next run re-probes again. One that needs more
+' than SLOW_OK_SECS is as good as dead to Claude Code (2026-10-19: answers in 26 s
+' and 35 s were spared, then it stopped answering and every session hung).
+Const SLOW_OK_SECS = 10
+Dim verdict, mem, isSlow, answered
+answered = Probe(30000)
+isSlow = answered And probeSecs <= SLOW_OK_SECS
 If isSlow Then
     verdict = "SLOW (answered 200 in " & probeSecs & "s)"
+ElseIf answered Then
+    verdict = "TOO SLOW (answered 200 in " & probeSecs & "s > " & SLOW_OK_SECS & "s)"
 Else
     verdict = "DEAD (status=" & probeStatus & " err=[" & probeErr & "] after " & probeSecs & "s)"
 End If
@@ -138,6 +144,9 @@ For Each p In procs
 Next
 If task.State = 4 Then task.Stop 0
 WScript.Sleep 2000
+' One-shot flag for the launcher: skip its npm update on this restart. Under
+' paging that update takes minutes, while the proxy itself starts in seconds.
+fso.CreateTextFile(skipUpdateFile, True).WriteLine Now
 task.Run Null
 fso.DeleteFile stateFile
 fso.CreateTextFile(restartFile, True).WriteLine Now
