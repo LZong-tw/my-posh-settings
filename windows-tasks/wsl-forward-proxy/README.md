@@ -7,7 +7,7 @@ outbound sockets. It is not part of the PowerShell profile.
 |---|---|
 | `win-forward-proxy.js` | Listens on `127.0.0.1:27890` only. CONNECT gets a 10 s handshake timeout, both sockets are destroyed on error or close, and new tunnels stop at 64 active. Established tunnels are not idle-timed out. `GET /health` returns `{ok,active,limit}` and no destination. |
 | `launcher.ps1` | Finds `node` on `PATH`, starts the script, and appends an exit code to the local exit log. |
-| `health-check.ps1` | Probes `127.0.0.1` only. A listening process is never stopped. With `-TaskName`, a refused port may start that scheduled task, at most 3 times per 6 hours, with 2 / 10 / 30 minute backoff. Without `-TaskName` it only reports. |
+| `health-check.ps1` | Anonymous direct TLS versus proxy CONNECT/TLS for several public sites. A port that accepts TCP but never answers CONNECT is a wedge, not healthy. It never stops a process. With `-TaskName`, only a refused port and zero established connections may start that task, at most 3 times per 6 hours. Optional `-WslDistro` probes the bridge from that distro; the bridge address is a parameter, not a hardcoded value. |
 
 ## Install
 
@@ -24,8 +24,14 @@ should be started when the port is refused. Do not point it at an unrelated task
 pwsh -NoProfile -File .\health-check.ps1 -TaskName '<your-task-name>'
 ```
 
-Exit `2` means healthy, backing off, or recovered. Exit `0` means a person should
-look: the listener is wedged, recovery is exhausted, or the task could not start.
+```powershell
+pwsh -NoProfile -File .\health-check.ps1 -SelfTest
+```
+
+Exit `2` means healthy, a first anomaly, backoff, or a verified recovery. Exit `0`
+means the same anomaly class happened on two consecutive runs, or bounded
+recovery is exhausted. One failure is recorded and looked up next run; it does
+not alert by itself.
 
 ## Limits
 
@@ -35,8 +41,10 @@ look: the listener is wedged, recovery is exhausted, or the task could not start
   do not contain destinations, headers, or paths.
 - State files live under `LOCALAPPDATA`, or `TEMP` if that is unset:
   `win-forward-proxy-exit.log`, `win-forward-proxy-health.json`,
-  `win-forward-proxy-recover.json`.
-- An upstream network failure is not treated as a dead proxy. Only a refused
-  local port, with no matching process and a Ready task, can start anything.
-- This folder does not register a scheduled task and does not replace a proxy
-  that is already running.
+  `win-forward-proxy-recover.json`, and a 24-line
+  `win-forward-proxy-health-history.jsonl` with class and counts only.
+- Direct failure of every target is an external outage. One target failing on
+  both paths is a single-site problem. Local CONNECT success with bridge
+  failure is a bridge problem. TCP success plus CONNECT timeout is a proxy wedge.
+- A wedge or any listener that still has connections is never stopped or replaced.
+- This folder does not register a scheduled task.
